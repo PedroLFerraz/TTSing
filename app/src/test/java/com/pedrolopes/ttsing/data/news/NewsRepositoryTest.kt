@@ -200,4 +200,25 @@ class NewsRepositoryTest {
         assertEquals(emptyMap<String, String>(), renamed(stored("Old", video), " ", video))
         assertEquals(emptyMap<String, String>(), renamed(emptyMap(), "New", video))
     }
+
+    private fun learnt(storedKind: YouTube.Kind?, itemKind: YouTube.Kind?) = NewsRepository.learntKinds(
+        mapOf("id" to StoredStory("id", "Title", video, 1, 0, storedKind)),
+        listOf(FeedItem("Title", video, null, null, 0, "g", kind = itemKind) to "id"),
+    )
+
+    @Test
+    fun `a stored upload learns its kind from the kind feed it shows up in`() {
+        assertEquals(mapOf("id" to YouTube.Kind.LIVE), learnt(storedKind = null, itemKind = YouTube.Kind.LIVE))
+        assertEquals(mapOf("id" to YouTube.Kind.LIVE), learnt(storedKind = YouTube.Kind.VIDEO, itemKind = YouTube.Kind.LIVE))
+    }
+
+    @Test
+    fun `a known kind, or an item that doesn't say, changes nothing`() {
+        assertEquals(emptyMap<String, YouTube.Kind>(), learnt(storedKind = YouTube.Kind.SHORT, itemKind = YouTube.Kind.SHORT))
+        assertEquals(emptyMap<String, YouTube.Kind>(), learnt(storedKind = YouTube.Kind.SHORT, itemKind = null))
+        assertEquals(
+            emptyMap<String, YouTube.Kind>(),
+            NewsRepository.learntKinds(emptyMap(), listOf(FeedItem("New", video, null, null, 0, "g", kind = YouTube.Kind.VIDEO) to "id")),
+        )
+    }
 }

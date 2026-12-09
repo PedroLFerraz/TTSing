@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pedrolopes.ttsing.data.news.FeedFilter
+import com.pedrolopes.ttsing.data.news.YouTube
 import com.pedrolopes.ttsing.data.news.db.FeedEntity
 import com.pedrolopes.ttsing.ui.common.ChoiceChip
 import com.pedrolopes.ttsing.ui.common.Hairline
@@ -281,9 +283,9 @@ fun FeedsScreen(
         FeedFilterDialog(
             feed = feed,
             onDismiss = { filtering = null },
-            onSave = { onlyTitles, hideTitles ->
+            onSave = { onlyTitles, hideTitles, hiddenKinds ->
                 filtering = null
-                viewModel.setFilter(url, onlyTitles, hideTitles)
+                viewModel.setFilter(url, onlyTitles, hideTitles, hiddenKinds)
             },
         )
     }
@@ -454,7 +456,7 @@ private fun FeedRow(
                 uppercase = false,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            if (feed.onlyTitles != null || feed.hideTitles != null) {
+            if (feed.onlyTitles != null || feed.hideTitles != null || feed.hiddenKinds != null) {
                 MonoText("Filtered", size = 9f, tracking = 0.16f, color = Ink.Live, modifier = Modifier.padding(top = 4.dp))
             }
         }
@@ -521,15 +523,20 @@ private fun GroupDialog(
     )
 }
 
-/** Which of the feed's stories show, by phrases in their titles; see [com.pedrolopes.ttsing.data.news.FeedFilter]. */
+/**
+ * Which of the feed's stories show, by phrases in their titles and, for a YouTube channel, by
+ * kind of upload; see [FeedFilter].
+ */
 @Composable
 internal fun FeedFilterDialog(
     feed: FeedEntity,
     onDismiss: () -> Unit,
-    onSave: (onlyTitles: String, hideTitles: String) -> Unit,
+    onSave: (onlyTitles: String, hideTitles: String, hiddenKinds: Set<YouTube.Kind>) -> Unit,
 ) {
     var only by remember { mutableStateOf(feed.onlyTitles.orEmpty()) }
     var hide by remember { mutableStateOf(feed.hideTitles.orEmpty()) }
+    var hiddenKinds by remember { mutableStateOf(FeedFilter.kinds(feed.hiddenKinds)) }
+    val isChannel = remember(feed.url) { YouTube.channelId(feed.url) != null }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Ink.Raised,
@@ -537,13 +544,29 @@ internal fun FeedFilterDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Which of \"${feed.title}\"'s stories show, by words in their titles. " +
-                        "Separate phrases with commas; case and accents don't matter.",
+                    if (isChannel) {
+                        "Which of ${feed.title}'s uploads show: by kind, and by words in their titles. " +
+                            "Separate phrases with commas; case and accents don't matter."
+                    } else {
+                        "Which of ${feed.title}'s stories show, by words in their titles. " +
+                            "Separate phrases with commas; case and accents don't matter."
+                    },
                     fontFamily = AppFonts.Grotesk,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     color = Ink.Muted,
                 )
+                if (isChannel) {
+                    MonoText("Show", size = 10f, tracking = 0.16f)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        YouTube.Kind.entries.forEach { kind ->
+                            val shown = kind !in hiddenKinds
+                            ChoiceChip(kind.label, selected = shown) {
+                                hiddenKinds = if (shown) hiddenKinds + kind else hiddenKinds - kind
+                            }
+                        }
+                    }
+                }
                 DialogTextField(
                     value = only,
                     onValueChange = { only = it },
@@ -561,14 +584,14 @@ internal fun FeedFilterDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(only, hide) }) {
+            TextButton(onClick = { onSave(only, hide, hiddenKinds) }) {
                 MonoText("Save", size = 11f, tracking = 0.16f, color = Ink.Live, weight = FontWeight.Bold)
             }
         },
         dismissButton = {
             Row {
-                if (feed.onlyTitles != null || feed.hideTitles != null) {
-                    TextButton(onClick = { onSave("", "") }) {
+                if (feed.onlyTitles != null || feed.hideTitles != null || feed.hiddenKinds != null) {
+                    TextButton(onClick = { onSave("", "", emptySet()) }) {
                         MonoText("Clear", size = 11f, tracking = 0.16f, color = Ink.Muted)
                     }
                 }

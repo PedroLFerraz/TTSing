@@ -15,6 +15,7 @@ import androidx.room.Upsert
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.migration.Migration
 import com.pedrolopes.ttsing.data.news.FeedFilter
+import com.pedrolopes.ttsing.data.news.YouTube
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -48,6 +49,8 @@ data class FeedEntity(
     val onlyTitles: String? = null,
     /** Phrases, comma-separated, of which a story's title must contain none to be shown. */
     val hideTitles: String? = null,
+    /** For a YouTube channel, the [YouTube.Kind] names, comma-separated, of the uploads not shown. */
+    val hiddenKinds: String? = null,
 )
 
 /**
@@ -95,6 +98,12 @@ data class ArticleEntity(
      * the filter back shows it again, read state and all.
      */
     @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
+    /**
+     * A YouTube upload's kind, which its feed's filter can hide by. Null for anything else, and
+     * for an upload stored before kinds were known that isn't a Short, until a refresh finds it
+     * in one of its channel's kind feeds.
+     */
+    val kind: YouTube.Kind? = null,
 ) {
     companion object {
         const val ISSUE_DOWNLOAD_FAILED = "download_failed"
@@ -109,6 +118,7 @@ data class StoredStory(
     val link: String,
     val fetchedAt: Long,
     val lastOpenedAt: Long,
+    val kind: YouTube.Kind? = null,
 )
 
 @Dao
@@ -163,22 +173,22 @@ interface NewsDao {
         val feed = feed(feedUrl) ?: return false
         // Judged here, in the transaction, so a filter changed mid-refresh applies to these too.
         val filter = FeedFilter.of(feed)
-        upsertArticles(articles.map { it.copy(hidden = filter.hides(it.title)) })
+        upsertArticles(articles.map { it.copy(hidden = filter.hides(it.title, it.kind)) })
         return true
     }
 
-    @Query("UPDATE feeds SET onlyTitles = :onlyTitles, hideTitles = :hideTitles WHERE url = :url")
-    suspend fun setTitleFilter(url: String, onlyTitles: String?, hideTitles: String?)
+    @Query("UPDATE feeds SET onlyTitles = :onlyTitles, hideTitles = :hideTitles, hiddenKinds = :hiddenKinds WHERE url = :url")
+    suspend fun setFeedFilter(url: String, onlyTitles: String?, hideTitles: String?, hiddenKinds: String?)
 
     @Query("UPDATE articles SET hidden = :hidden WHERE id IN (:ids)")
     suspend fun setHidden(ids: List<String>, hidden: Boolean)
 
-    /** Sets [url]'s title filter and hides or shows each of its stored stories to match. */
+    /** Sets [url]'s filter and hides or shows each of its stored stories to match. */
     @Transaction
-    suspend fun setFilter(url: String, onlyTitles: String?, hideTitles: String?) {
-        setTitleFilter(url, onlyTitles, hideTitles)
+    suspend fun setFilter(url: String, onlyTitles: String?, hideTitles: String?, hiddenKinds: String?) {
+        setFeedFilter(url, onlyTitles, hideTitles, hiddenKinds)
         val filter = FeedFilter.of(feed(url) ?: return)
-        val (hide, show) = storedStories(url).partition { filter.hides(it.title) }
+        val (hide, show) = storedStories(url).partition { filter.hides(it.title, it.kind) }
         // In chunks: API 26's SQLite takes at most 999 parameters per statement.
         hide.chunked(500).forEach { stories -> setHidden(stories.map { it.id }, true) }
         show.chunked(500).forEach { stories -> setHidden(stories.map { it.id }, false) }
@@ -251,7 +261,7 @@ interface NewsDao {
         issue: String?,
     ) {
         val story = article(id) ?: return
-        val hidden = feed(story.feedUrl)?.let(FeedFilter::of)?.hides(title) == true
+        val hidden = feed(story.feedUrl)?.let(FeedFilter::of)?.hides(title, story.kind) == true
         writeFetched(id, contentHtml, fetchedAt, textLength, title, imageUrl, issue, hidden)
     }
 
@@ -281,7 +291,7 @@ interface NewsDao {
     @Query("SELECT imageUrl FROM articles WHERE imageUrl IS NOT NULL")
     suspend fun imageUrls(): List<String>
 
-    @Query("SELECT id, title, link, fetchedAt, lastOpenedAt FROM articles WHERE feedUrl = :feedUrl")
+    @Query("SELECT id, title, link, fetchedAt, lastOpenedAt, kind FROM articles WHERE feedUrl = :feedUrl")
     suspend fun storedStories(feedUrl: String): List<StoredStory>
 
     /**
@@ -294,7 +304,7 @@ interface NewsDao {
     @Transaction
     suspend fun setFeedTitle(id: String, from: String, title: String, isVideo: Boolean) {
         val story = article(id) ?: return
-        val hidden = feed(story.feedUrl)?.let(FeedFilter::of)?.hides(title) == true
+        val hidden = feed(story.feedUrl)?.let(FeedFilter::of)?.hides(title, story.kind) == true
         renameIfOwned(id, from, title, isVideo, hidden)
     }
 
@@ -303,6 +313,21 @@ interface NewsDao {
            AND (:isVideo OR (fetchedAt = 0 AND lastOpenedAt = 0))""",
     )
     suspend fun renameIfOwned(id: String, from: String, title: String, isVideo: Boolean, hidden: Boolean)
+
+    /** A story's kind, learnt late; the feed's filter judges the story again by it. */
+    @Transaction
+    suspend fun setKind(id: String, kind: YouTube.Kind) {
+        val story = article(id) ?: return
+        val hidden = feed(story.feedUrl)?.let(FeedFilter::of)?.hides(story.title, kind) == true
+        writeKind(id, kind, hidden)
+    }
+
+    @Query("UPDATE articles SET kind = :kind, hidden = :hidden WHERE id = :id")
+    suspend fun writeKind(id: String, kind: YouTube.Kind, hidden: Boolean)
+
+    /** A feed was read; unlike [updateFeedInfo] it leaves what the feed says about itself alone. */
+    @Query("UPDATE feeds SET lastRefreshedAt = :refreshedAt WHERE url = :url")
+    suspend fun setRefreshedAt(url: String, refreshedAt: Long)
 
     /**
      * Newest stories in a feed whose page hasn't been fetched yet (`fetchedAt == 0`) — i.e.
@@ -392,8 +417,20 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+/**
+ * Adds which kinds of a YouTube channel's uploads its feed hides, and each story's kind. Shorts
+ * are known from their links already; a refresh tells the rest of the uploads apart.
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE feeds ADD COLUMN hiddenKinds TEXT")
+        db.execSQL("ALTER TABLE articles ADD COLUMN kind TEXT")
+        db.execSQL("UPDATE articles SET kind = 'SHORT' WHERE link LIKE 'http%://%youtube.com/shorts/%'")
+    }
+}
+
 /** Every migration, in order: what the app opens the database with. */
-val NEWS_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+val NEWS_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
 /**
  * Kept separate from the books database on purpose. That one is
@@ -401,7 +438,7 @@ val NEWS_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRA
  * feed subscriptions are user-created and cannot be rebuilt, so they need a database that
  * forces real migrations instead of quietly dropping everything on a schema bump.
  */
-@Database(entities = [FeedEntity::class, ArticleEntity::class], version = 6, exportSchema = false)
+@Database(entities = [FeedEntity::class, ArticleEntity::class], version = 7, exportSchema = false)
 abstract class NewsDatabase : RoomDatabase() {
     abstract fun newsDao(): NewsDao
 }
