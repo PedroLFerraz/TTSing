@@ -235,8 +235,9 @@ interface NewsDao {
     suspend fun storedStories(feedUrl: String): List<StoredStory>
 
     /**
-     * Gives a story its feed's new title, unless it changed since [from] was read or the feed
-     * no longer owns it: a page fetch or an open that landed meanwhile wins over the rename.
+     * Gives a story its feed's new title, unless it changed since [from] was read or the title
+     * is no longer the feed's to set (the story isn't a video, and has been fetched or opened):
+     * a page fetch or an open that landed meanwhile wins over the rename.
      */
     @Query(
         """UPDATE articles SET title = :title WHERE id = :id AND title = :from

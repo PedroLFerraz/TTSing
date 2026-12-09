@@ -68,6 +68,11 @@ class NewsDaoTitleTest {
     }
 
     @Test
+    fun `a video whose title changed since it was read keeps it`() {
+        assertEquals("Page headline", titleAfterRename(stored = "Page headline", from = "Old", isVideo = true, fetchedAt = 1, lastOpenedAt = 1))
+    }
+
+    @Test
     fun `a story fetched meanwhile keeps its title`() {
         assertEquals("Old", titleAfterRename(fetchedAt = 1))
     }
