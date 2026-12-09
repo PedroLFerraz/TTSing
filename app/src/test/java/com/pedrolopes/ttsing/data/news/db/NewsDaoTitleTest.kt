@@ -47,7 +47,7 @@ class NewsDaoTitleTest {
                 lastOpenedAt = lastOpenedAt,
             ),
         )
-        dao.setFeedTitle("a", from = from, title = "New", isVideo = isVideo, hidden = false)
+        dao.setFeedTitle("a", from = from, title = "New", isVideo = isVideo)
         dao.article("a")!!.title
     }
 

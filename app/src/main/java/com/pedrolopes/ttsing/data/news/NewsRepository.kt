@@ -254,17 +254,9 @@ class NewsRepository(
     private suspend fun storeItems(feedUrl: String, items: List<FeedItem>): Int {
         val existing = dao.storedStories(feedUrl).associateBy { it.id }
         val known = existing.keys
-        val filter = dao.feed(feedUrl)?.let(FeedFilter::of) ?: FeedFilter()
         for ((id, title) in renamedTitles(existing, items.map { it to articleId(feedUrl, it.guid) })) {
             val story = existing.getValue(id)
-            dao.setFeedTitle(
-                id,
-                from = story.title,
-                title = title,
-                isVideo = YouTube.videoId(story.link) != null,
-                // A new title can bring a story into the filter or out of it.
-                hidden = filter.hides(title),
-            )
+            dao.setFeedTitle(id, from = story.title, title = title, isVideo = YouTube.videoId(story.link) != null)
         }
         val cutoff = retentionCutoff()
         val fresh = items

@@ -88,8 +88,22 @@ class NewsDaoFilterTest {
         dao.upsertArticlesIfSubscribed(channel, listOf(story("a", "Ao vivo", 1)))
         assertEquals(emptyList<String>(), shownIn(channel))
 
-        dao.setFeedTitle("a", from = "Ao vivo", title = "Análises Renais #4", isVideo = true, hidden = false)
+        dao.setFeedTitle("a", from = "Ao vivo", title = "Análises Renais #4", isVideo = true)
         assertEquals(listOf("a"), shownIn(channel))
+
+        dao.setFeedTitle("a", from = "Análises Renais #4", title = "Ao vivo de novo", isVideo = true)
+        assertEquals(emptyList<String>(), shownIn(channel))
+    }
+
+    @Test
+    fun `a page's headline is judged by the filter too`() = runBlocking {
+        dao.setFilter(other, onlyTitles = null, hideTitles = "patrocinado")
+        dao.upsertArticlesIfSubscribed(other, listOf(story("p", "Feed title", 1, feedUrl = other)))
+        assertEquals(listOf("p"), shownIn(other))
+
+        dao.updateFetched("p", contentHtml = "<p>Body</p>", fetchedAt = 2, textLength = 500, title = "Patrocinado: a story", imageUrl = null, issue = null)
+        assertEquals(emptyList<String>(), shownIn(other))
+        assertEquals("<p>Body</p>", dao.article("p")!!.contentHtml)
     }
 
     @Test

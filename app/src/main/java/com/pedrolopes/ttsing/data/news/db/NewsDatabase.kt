@@ -237,13 +237,10 @@ interface NewsDao {
     /**
      * Writes back what a page fetch learned, and only that. Unlike upserting a whole copy of the
      * row it can't undo a reading position saved while the page was downloading, and it does
-     * nothing for a story that has since been deleted with its feed.
+     * nothing for a story that has since been deleted with its feed. The page's headline may
+     * differ from the feed's, so the feed's filter judges it again, as it stands now.
      */
-    @Query(
-        """UPDATE articles SET contentHtml = :contentHtml, fetchedAt = :fetchedAt,
-           textLength = :textLength, title = :title, imageUrl = :imageUrl,
-           fullTextIssue = :issue WHERE id = :id""",
-    )
+    @Transaction
     suspend fun updateFetched(
         id: String,
         contentHtml: String?,
@@ -252,6 +249,26 @@ interface NewsDao {
         title: String,
         imageUrl: String?,
         issue: String?,
+    ) {
+        val story = article(id) ?: return
+        val hidden = feed(story.feedUrl)?.let(FeedFilter::of)?.hides(title) == true
+        writeFetched(id, contentHtml, fetchedAt, textLength, title, imageUrl, issue, hidden)
+    }
+
+    @Query(
+        """UPDATE articles SET contentHtml = :contentHtml, fetchedAt = :fetchedAt,
+           textLength = :textLength, title = :title, imageUrl = :imageUrl,
+           fullTextIssue = :issue, hidden = :hidden WHERE id = :id""",
+    )
+    suspend fun writeFetched(
+        id: String,
+        contentHtml: String?,
+        fetchedAt: Long,
+        textLength: Int,
+        title: String,
+        imageUrl: String?,
+        issue: String?,
+        hidden: Boolean,
     )
 
     @Query("UPDATE articles SET blockCount = :count WHERE id = :id")
@@ -270,14 +287,22 @@ interface NewsDao {
     /**
      * Gives a story its feed's new title, unless it changed since [from] was read or the title
      * is no longer the feed's to set (the story isn't a video, and has been fetched or opened):
-     * a page fetch or an open that landed meanwhile wins over the rename.
-     * [hidden] is what the feed's filter makes of the new title.
+     * a page fetch or an open that landed meanwhile wins over the rename. A new title can
+     * bring the story into the feed's filter or out of it; it is judged by the filter as it
+     * stands now.
      */
+    @Transaction
+    suspend fun setFeedTitle(id: String, from: String, title: String, isVideo: Boolean) {
+        val story = article(id) ?: return
+        val hidden = feed(story.feedUrl)?.let(FeedFilter::of)?.hides(title) == true
+        renameIfOwned(id, from, title, isVideo, hidden)
+    }
+
     @Query(
         """UPDATE articles SET title = :title, hidden = :hidden WHERE id = :id AND title = :from
            AND (:isVideo OR (fetchedAt = 0 AND lastOpenedAt = 0))""",
     )
-    suspend fun setFeedTitle(id: String, from: String, title: String, isVideo: Boolean, hidden: Boolean)
+    suspend fun renameIfOwned(id: String, from: String, title: String, isVideo: Boolean, hidden: Boolean)
 
     /**
      * Newest stories in a feed whose page hasn't been fetched yet (`fetchedAt == 0`) — i.e.

@@ -523,7 +523,7 @@ private fun GroupDialog(
 
 /** Which of the feed's stories show, by phrases in their titles; see [com.pedrolopes.ttsing.data.news.FeedFilter]. */
 @Composable
-private fun FeedFilterDialog(
+internal fun FeedFilterDialog(
     feed: FeedEntity,
     onDismiss: () -> Unit,
     onSave: (onlyTitles: String, hideTitles: String) -> Unit,
@@ -566,7 +566,14 @@ private fun FeedFilterDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { MonoText("Cancel", size = 11f, tracking = 0.16f, color = Ink.Muted) }
+            Row {
+                if (feed.onlyTitles != null || feed.hideTitles != null) {
+                    TextButton(onClick = { onSave("", "") }) {
+                        MonoText("Clear", size = 11f, tracking = 0.16f, color = Ink.Muted)
+                    }
+                }
+                TextButton(onClick = onDismiss) { MonoText("Cancel", size = 11f, tracking = 0.16f, color = Ink.Muted) }
+            }
         },
     )
 }
