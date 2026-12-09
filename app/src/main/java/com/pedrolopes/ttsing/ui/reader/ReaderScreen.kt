@@ -63,8 +63,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -477,57 +475,54 @@ fun ReaderScreen(
         pageCounts?.let { counts -> BookPages.chapterTicks(counts, ui.toc.map { it.spineIndex }) }.orEmpty()
     }
 
-    ModalNavigationDrawer(
+    ContentsDrawer(
         drawerState = drawerState,
-        drawerContent = {
-            // Given the state, the sheet handles Back itself: closes the contents, not the book.
-            ModalDrawerSheet(drawerState = drawerState, drawerContainerColor = Ink.Surface) {
-                MonoText(
-                    "Contents",
-                    size = 13f,
-                    tracking = 0.2f,
-                    color = Ink.Text,
-                    weight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 24.dp, top = 28.dp, bottom = 8.dp),
-                )
-                Hairline(modifier = Modifier.padding(vertical = 10.dp), inset = 24.dp)
-                val tocState = rememberLazyListState()
-                val currentEntry = currentTocIndex(ui.toc.map { it.spineIndex }, visibleChapter)
-                // Opening the contents shows where the reader is in them, not the top.
-                LaunchedEffect(drawerState.targetValue) {
-                    if (drawerState.targetValue == androidx.compose.material3.DrawerValue.Open && currentEntry >= 0) {
-                        tocState.scrollToItem((currentEntry - 2).coerceAtLeast(0))
-                    }
+        contents = {
+            MonoText(
+                "Contents",
+                size = 13f,
+                tracking = 0.2f,
+                color = Ink.Text,
+                weight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 24.dp, top = 28.dp, bottom = 8.dp),
+            )
+            Hairline(modifier = Modifier.padding(vertical = 10.dp), inset = 24.dp)
+            val tocState = rememberLazyListState()
+            val currentEntry = currentTocIndex(ui.toc.map { it.spineIndex }, visibleChapter)
+            // Opening the contents shows where the reader is in them, not the top.
+            LaunchedEffect(drawerState.targetValue) {
+                if (drawerState.targetValue == androidx.compose.material3.DrawerValue.Open && currentEntry >= 0) {
+                    tocState.scrollToItem((currentEntry - 2).coerceAtLeast(0))
                 }
-                LazyColumn(state = tocState) {
-                    itemsIndexed(ui.toc) { index, entry ->
-                        val current = index == currentEntry
-                        Row(
+            }
+            LazyColumn(state = tocState) {
+                itemsIndexed(ui.toc) { index, entry ->
+                    val current = index == currentEntry
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.showChapter(entry.spineIndex, onLanded = seekVoiceToChapter)
+                                scope.launch { drawerState.close() }
+                            }
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.showChapter(entry.spineIndex, onLanded = seekVoiceToChapter)
-                                    scope.launch { drawerState.close() }
-                                }
-                                .padding(horizontal = 24.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 3.dp, height = 18.dp)
-                                    .background(if (current) Ink.Live else Color.Transparent),
-                            )
-                            Text(
-                                entry.title,
-                                maxLines = 2,
-                                fontFamily = AppFonts.Grotesk,
-                                fontSize = 14.sp,
-                                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (current) Ink.Text else Ink.Muted,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 12.dp),
-                            )
-                        }
+                                .size(width = 3.dp, height = 18.dp)
+                                .background(if (current) Ink.Live else Color.Transparent),
+                        )
+                        Text(
+                            entry.title,
+                            maxLines = 2,
+                            fontFamily = AppFonts.Grotesk,
+                            fontSize = 14.sp,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (current) Ink.Text else Ink.Muted,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
                     }
                 }
             }

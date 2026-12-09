@@ -19,6 +19,8 @@ sherpaOnnx = "1.13.4"
 pdfboxAndroid = "2.0.27.0"
 commonsCompress = "1.27.1"
 junit = "4.13.2"
+robolectric = "4.16"
+androidxTestCore = "1.7.0"
 composeMultiplatform = "1.9.3"
 serialization = "1.9.0"
 pdfbox = "2.0.37"
@@ -53,6 +55,10 @@ sherpa-onnx = { group = "com.github.k2-fsa", name = "sherpa-onnx", version.ref =
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
+androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "coroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serialization" }
 pdfbox = { group = "org.apache.pdfbox", name = "pdfbox", version.ref = "pdfbox" }

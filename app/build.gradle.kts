@@ -63,6 +63,8 @@ android {
         // PDFBox-Android builds clip paths with android.graphics.Path, which text extraction
         // never reads; the PDF tests need those calls to be no-ops rather than errors.
         unitTests.isReturnDefaultValues = true
+        // Robolectric runs composables and Room on the JVM, and needs the app's resources for it.
+        unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
             // PdfCorpusDump reads a folder of real PDFs: -PpdfCorpus=<folder>.
             (project.findProperty("pdfCorpus") as String?)?.let { test.systemProperty("pdfCorpus", it) }
@@ -116,7 +118,13 @@ dependencies {
     implementation(libs.pdfbox.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // The empty activity Compose tests host their content in.
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 /**
