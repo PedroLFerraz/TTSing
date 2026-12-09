@@ -425,7 +425,13 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE feeds ADD COLUMN hiddenKinds TEXT")
         db.execSQL("ALTER TABLE articles ADD COLUMN kind TEXT")
-        db.execSQL("UPDATE articles SET kind = 'SHORT' WHERE link LIKE 'http%://%youtube.com/shorts/%'")
+        // The links YouTube.kindOfLink takes for a Short, and no others.
+        val shortsLinks = listOf("www.youtube.com", "m.youtube.com", "youtube.com")
+            .flatMap { host -> listOf("https://$host/shorts/%", "http://$host/shorts/%") }
+        db.execSQL(
+            "UPDATE articles SET kind = 'SHORT' WHERE " + shortsLinks.joinToString(" OR ") { "link LIKE ?" },
+            shortsLinks.toTypedArray(),
+        )
     }
 }
 

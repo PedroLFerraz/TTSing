@@ -64,6 +64,8 @@ class NewsRepository(
     private val scope: CoroutineScope,
     /** Where thumbnails are cached, so those of pruned stories can be dropped. */
     private val images: ArticleImageStore? = null,
+    /** Feeds and pages come from here; tests stand in for the network. */
+    private val fetch: suspend (String) -> HttpFetcher.Result = HttpFetcher::get,
 ) {
 
     /** The list the current story was opened from, for playing on into the next one. */
@@ -151,7 +153,7 @@ class NewsRepository(
         val url = normalizeUrl(rawUrl) ?: return AddResult.Failed("That doesn't look like a web address")
         subscribedAs(url)?.let { return AddResult.AlreadySubscribed(it) }
 
-        val response = HttpFetcher.get(url)
+        val response = fetch(url)
         if (response is HttpFetcher.Result.Failure) return AddResult.Failed("Couldn't load the feed: ${response.message}")
         val page = response as HttpFetcher.Result.Success
 
@@ -196,7 +198,7 @@ class NewsRepository(
                 FeedDiscovery.conventionalFeeds(page.finalUrl)
             ).distinct()
         for (candidate in candidates) {
-            val response = HttpFetcher.get(candidate) as? HttpFetcher.Result.Success ?: continue
+            val response = fetch(candidate) as? HttpFetcher.Result.Success ?: continue
             RssParser.parse(response.body)?.let { return candidate to it }
         }
         return null
@@ -234,7 +236,7 @@ class NewsRepository(
     }
 
     private suspend fun refreshFeed(feedUrl: String): RefreshResult =
-        when (val response = HttpFetcher.get(feedUrl)) {
+        when (val response = fetch(feedUrl)) {
             is HttpFetcher.Result.Success -> {
                 val parsed = RssParser.parse(response.body)
                 if (parsed == null) {
@@ -275,7 +277,7 @@ class NewsRepository(
     /** All three kind feeds of [channelId], fetched at once: one round-trip's wait, not three. */
     private suspend fun channelUploads(channelId: String): ChannelUploads = coroutineScope {
         YouTube.Kind.entries
-            .map { kind -> async { kind to HttpFetcher.get(YouTube.kindFeedUrl(channelId, kind)) } }
+            .map { kind -> async { kind to fetch(YouTube.kindFeedUrl(channelId, kind)) } }
             .awaitAll()
             .toMap()
     }.let(::mergeKindFeeds)
@@ -384,7 +386,7 @@ class NewsRepository(
      * its feed.
      */
     private suspend fun fetchPage(article: ArticleEntity): ArticleEntity {
-        val updated = when (val response = HttpFetcher.get(article.link)) {
+        val updated = when (val response = fetch(article.link)) {
             is HttpFetcher.Result.Failure -> article.copy(
                 fetchedAt = if (response.isPermanent) System.currentTimeMillis() else article.fetchedAt,
                 fullTextIssue = fullTextIssue(article.textLength, downloadFailed = true),
