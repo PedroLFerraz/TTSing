@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material3.AlertDialog
@@ -89,6 +90,7 @@ fun FeedsScreen(
     var showAdd by remember { mutableStateOf(false) }
     var pendingRemoval by remember { mutableStateOf<String?>(null) }
     var regrouping by remember { mutableStateOf<String?>(null) }
+    var filtering by remember { mutableStateOf<String?>(null) }
     var creatingGroup by remember { mutableStateOf(false) }
     var renamingGroup by remember { mutableStateOf<String?>(null) }
     var deletingGroup by remember { mutableStateOf<String?>(null) }
@@ -184,7 +186,9 @@ fun FeedsScreen(
                                 }
                             }
                         }
-                        items(sectionFeeds, key = { it.url }) { feed -> FeedRow(feed, onOpenFeed, { regrouping = feed.url }, { pendingRemoval = feed.url }) }
+                        items(sectionFeeds, key = { it.url }) { feed ->
+                            FeedRow(feed, onOpenFeed, { filtering = feed.url }, { regrouping = feed.url }, { pendingRemoval = feed.url })
+                        }
                     }
                     item { Hairline() }
                 }
@@ -269,6 +273,17 @@ fun FeedsScreen(
             onSave = { group ->
                 regrouping = null
                 viewModel.setGroup(url, group)
+            },
+        )
+    }
+    filtering?.let { url ->
+        val feed = feeds.firstOrNull { it.url == url } ?: return@let
+        FeedFilterDialog(
+            feed = feed,
+            onDismiss = { filtering = null },
+            onSave = { onlyTitles, hideTitles ->
+                filtering = null
+                viewModel.setFilter(url, onlyTitles, hideTitles)
             },
         )
     }
@@ -406,7 +421,13 @@ private fun RenameGroupDialog(current: String, onDismiss: () -> Unit, onRename: 
 }
 
 @Composable
-private fun FeedRow(feed: FeedEntity, onOpen: (String) -> Unit, onRegroup: () -> Unit, onRemove: () -> Unit) {
+private fun FeedRow(
+    feed: FeedEntity,
+    onOpen: (String) -> Unit,
+    onFilter: () -> Unit,
+    onRegroup: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Hairline()
     Row(
         modifier = Modifier
@@ -433,7 +454,11 @@ private fun FeedRow(feed: FeedEntity, onOpen: (String) -> Unit, onRegroup: () ->
                 uppercase = false,
                 modifier = Modifier.padding(top = 4.dp),
             )
+            if (feed.onlyTitles != null || feed.hideTitles != null) {
+                MonoText("Filtered", size = 9f, tracking = 0.16f, color = Ink.Live, modifier = Modifier.padding(top = 4.dp))
+            }
         }
+        RowAction(Icons.Filled.FilterList, "Filter ${feed.title}", onFilter)
         RowAction(Icons.AutoMirrored.Filled.DriveFileMove, "Move ${feed.title} to a group", onRegroup)
         RowAction(Icons.Filled.Delete, "Remove ${feed.title}", onRemove)
     }
@@ -487,6 +512,56 @@ private fun GroupDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSave(name) }) {
+                MonoText("Save", size = 11f, tracking = 0.16f, color = Ink.Live, weight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { MonoText("Cancel", size = 11f, tracking = 0.16f, color = Ink.Muted) }
+        },
+    )
+}
+
+/** Which of the feed's stories show, by phrases in their titles; see [com.pedrolopes.ttsing.data.news.FeedFilter]. */
+@Composable
+private fun FeedFilterDialog(
+    feed: FeedEntity,
+    onDismiss: () -> Unit,
+    onSave: (onlyTitles: String, hideTitles: String) -> Unit,
+) {
+    var only by remember { mutableStateOf(feed.onlyTitles.orEmpty()) }
+    var hide by remember { mutableStateOf(feed.hideTitles.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Ink.Raised,
+        title = { MonoText("Filter", size = 12f, tracking = 0.18f, color = Ink.Text, weight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Which of \"${feed.title}\"'s stories show, by words in their titles. " +
+                        "Separate phrases with commas; case and accents don't matter.",
+                    fontFamily = AppFonts.Grotesk,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = Ink.Muted,
+                )
+                DialogTextField(
+                    value = only,
+                    onValueChange = { only = it },
+                    label = "Only show titles with",
+                    placeholder = "Análises Renais",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                )
+                DialogTextField(
+                    value = hide,
+                    onValueChange = { hide = it },
+                    label = "Hide titles with",
+                    placeholder = "trailer, teaser",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(only, hide) }) {
                 MonoText("Save", size = 11f, tracking = 0.16f, color = Ink.Live, weight = FontWeight.Bold)
             }
         },

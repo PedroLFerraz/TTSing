@@ -14,6 +14,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.migration.Migration
+import com.pedrolopes.ttsing.data.news.FeedFilter
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -40,6 +41,13 @@ data class FeedEntity(
      * as the catalogue topic's name and is the user's to change; drives the News list's filter.
      */
     val folder: String? = null,
+    /**
+     * The user's title filter (see [FeedFilter]): phrases, comma-separated, of which a story's
+     * title must contain one to be shown. Null to show every story.
+     */
+    val onlyTitles: String? = null,
+    /** Phrases, comma-separated, of which a story's title must contain none to be shown. */
+    val hideTitles: String? = null,
 )
 
 /**
@@ -82,6 +90,11 @@ data class ArticleEntity(
      * stub or paywall). Null while the full text is there, or not yet tried.
      */
     val fullTextIssue: String? = null,
+    /**
+     * Left out of the lists by its feed's [FeedFilter]. Kept rather than deleted, so changing
+     * the filter back shows it again, read state and all.
+     */
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
 ) {
     companion object {
         const val ISSUE_DOWNLOAD_FAILED = "download_failed"
@@ -147,22 +160,42 @@ interface NewsDao {
      */
     @Transaction
     suspend fun upsertArticlesIfSubscribed(feedUrl: String, articles: List<ArticleEntity>): Boolean {
-        if (feed(feedUrl) == null) return false
-        upsertArticles(articles)
+        val feed = feed(feedUrl) ?: return false
+        // Judged here, in the transaction, so a filter changed mid-refresh applies to these too.
+        val filter = FeedFilter.of(feed)
+        upsertArticles(articles.map { it.copy(hidden = filter.hides(it.title)) })
         return true
     }
 
-    @Query("SELECT * FROM articles WHERE feedUrl = :feedUrl ORDER BY publishedAt DESC, title ASC")
+    @Query("UPDATE feeds SET onlyTitles = :onlyTitles, hideTitles = :hideTitles WHERE url = :url")
+    suspend fun setTitleFilter(url: String, onlyTitles: String?, hideTitles: String?)
+
+    @Query("UPDATE articles SET hidden = :hidden WHERE id IN (:ids)")
+    suspend fun setHidden(ids: List<String>, hidden: Boolean)
+
+    /** Sets [url]'s title filter and hides or shows each of its stored stories to match. */
+    @Transaction
+    suspend fun setFilter(url: String, onlyTitles: String?, hideTitles: String?) {
+        setTitleFilter(url, onlyTitles, hideTitles)
+        val filter = FeedFilter.of(feed(url) ?: return)
+        val (hide, show) = storedStories(url).partition { filter.hides(it.title) }
+        // In chunks: API 26's SQLite takes at most 999 parameters per statement.
+        hide.chunked(500).forEach { stories -> setHidden(stories.map { it.id }, true) }
+        show.chunked(500).forEach { stories -> setHidden(stories.map { it.id }, false) }
+    }
+
+    @Query("SELECT * FROM articles WHERE feedUrl = :feedUrl AND hidden = 0 ORDER BY publishedAt DESC, title ASC")
     fun observeArticles(feedUrl: String): Flow<List<ArticleEntity>>
 
     /**
      * The newest stories across all feeds, but at most [perFeed] from any one, so a feed that
      * posts all day can't push a quiet one's latest story off the list. (A correlated count
-     * rather than ROW_NUMBER(): window functions need SQLite 3.25, newer than API 26's.)
+     * rather than ROW_NUMBER(): window functions need SQLite 3.25, newer than API 26's.) Hidden
+     * stories don't count, so a filter that hides most of a feed still leaves [perFeed] shown.
      */
     @Query(
-        """SELECT a.* FROM articles a WHERE (
-             SELECT COUNT(*) FROM articles b WHERE b.feedUrl = a.feedUrl AND
+        """SELECT a.* FROM articles a WHERE a.hidden = 0 AND (
+             SELECT COUNT(*) FROM articles b WHERE b.feedUrl = a.feedUrl AND b.hidden = 0 AND
                (b.publishedAt > a.publishedAt OR (b.publishedAt = a.publishedAt AND b.id < a.id))
            ) < :perFeed ORDER BY a.publishedAt DESC LIMIT :limit""",
     )
@@ -170,8 +203,8 @@ interface NewsDao {
 
     @Query(
         """SELECT a.* FROM articles a JOIN feeds f ON a.feedUrl = f.url
-           WHERE f.folder = :folder COLLATE NOCASE AND (
-             SELECT COUNT(*) FROM articles b WHERE b.feedUrl = a.feedUrl AND
+           WHERE f.folder = :folder COLLATE NOCASE AND a.hidden = 0 AND (
+             SELECT COUNT(*) FROM articles b WHERE b.feedUrl = a.feedUrl AND b.hidden = 0 AND
                (b.publishedAt > a.publishedAt OR (b.publishedAt = a.publishedAt AND b.id < a.id))
            ) < :perFeed ORDER BY a.publishedAt DESC LIMIT :limit""",
     )
@@ -238,12 +271,13 @@ interface NewsDao {
      * Gives a story its feed's new title, unless it changed since [from] was read or the title
      * is no longer the feed's to set (the story isn't a video, and has been fetched or opened):
      * a page fetch or an open that landed meanwhile wins over the rename.
+     * [hidden] is what the feed's filter makes of the new title.
      */
     @Query(
-        """UPDATE articles SET title = :title WHERE id = :id AND title = :from
+        """UPDATE articles SET title = :title, hidden = :hidden WHERE id = :id AND title = :from
            AND (:isVideo OR (fetchedAt = 0 AND lastOpenedAt = 0))""",
     )
-    suspend fun setFeedTitle(id: String, from: String, title: String, isVideo: Boolean)
+    suspend fun setFeedTitle(id: String, from: String, title: String, isVideo: Boolean, hidden: Boolean)
 
     /**
      * Newest stories in a feed whose page hasn't been fetched yet (`fetchedAt == 0`) — i.e.
@@ -257,7 +291,7 @@ interface NewsDao {
      * at 0, so transient errors are retried next time.
      */
     @Query(
-        """SELECT id FROM articles WHERE feedUrl = :feedUrl AND fetchedAt = 0
+        """SELECT id FROM articles WHERE feedUrl = :feedUrl AND fetchedAt = 0 AND hidden = 0
            ORDER BY publishedAt DESC LIMIT :limit""",
     )
     suspend fun articlesToPrefetch(feedUrl: String, limit: Int): List<String>
@@ -322,12 +356,27 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
 }
 
 /**
+ * Adds per-feed title filters (see [FeedFilter]) and the flag for the stories they hide.
+ * Nothing is filtered yet, so every stored story stays shown.
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE feeds ADD COLUMN onlyTitles TEXT")
+        db.execSQL("ALTER TABLE feeds ADD COLUMN hideTitles TEXT")
+        db.execSQL("ALTER TABLE articles ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/** Every migration, in order: what the app opens the database with. */
+val NEWS_MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+
+/**
  * Kept separate from the books database on purpose. That one is
  * `fallbackToDestructiveMigration` because it is a rebuildable cache of a folder of EPUBs;
  * feed subscriptions are user-created and cannot be rebuilt, so they need a database that
  * forces real migrations instead of quietly dropping everything on a schema bump.
  */
-@Database(entities = [FeedEntity::class, ArticleEntity::class], version = 5, exportSchema = false)
+@Database(entities = [FeedEntity::class, ArticleEntity::class], version = 6, exportSchema = false)
 abstract class NewsDatabase : RoomDatabase() {
     abstract fun newsDao(): NewsDao
 }
