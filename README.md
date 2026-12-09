@@ -297,7 +297,10 @@ and page numbers, de-hyphenation, paragraph and page breaks, headings, where fig
 and which pictures are decoration), whole-book page
 arithmetic, and the speaking-speed estimate — including a replay of sentences logged on a
 device, against the old average and the new one; and on the desktop, the library's file
-operations and the pitch-kept speed-up. Run with
+operations and the pitch-kept speed-up. `app/src/test` also runs composables and the news
+database on the JVM with Robolectric (pinned to SDK 34 in `robolectric.properties`, since newer
+SDKs need Java 21): the reader's contents drawer, and the news DAO on an in-memory Room
+database. Run with
 `./gradlew :core:test :app:testDebugUnitTest :desktop:test`;
 CI runs them on every push (`.github/workflows/ci.yml`).
 
