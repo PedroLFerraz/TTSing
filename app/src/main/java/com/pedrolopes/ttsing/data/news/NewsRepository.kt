@@ -195,6 +195,13 @@ class NewsRepository(
 
     suspend fun removeFeed(url: String) = dao.removeFeed(url)
 
+    /**
+     * Sets [url]'s title filter from what the user typed (comma-separated phrases, blank for
+     * none; see [FeedFilter]). Its stored stories are hidden or shown to match straight away.
+     */
+    suspend fun setFilter(url: String, onlyTitles: String, hideTitles: String) =
+        dao.setFilter(url, FeedFilter.stored(onlyTitles), FeedFilter.stored(hideTitles))
+
     /** Re-reads every subscribed feed: how many stories are new, and how many feeds couldn't be read. */
     suspend fun refreshAll(): RefreshResult {
         // News goes stale; without this the database only ever grows, a full article body

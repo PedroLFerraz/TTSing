@@ -102,6 +102,10 @@ class FeedsViewModel(private val news: NewsRepository) : ViewModel() {
         viewModelScope.launch { news.setGroup(url, group) }
     }
 
+    fun setFilter(url: String, onlyTitles: String, hideTitles: String) {
+        viewModelScope.launch { news.setFilter(url, onlyTitles, hideTitles) }
+    }
+
     fun createGroup(name: String, feedUrls: Set<String>) {
         viewModelScope.launch { news.createGroup(name, feedUrls) }
     }

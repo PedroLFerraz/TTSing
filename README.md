@@ -150,7 +150,9 @@ app running, not mockups.
   `srcset`) are resolved, and tracking pixels, SVG icons and placeholder data URIs are filtered
   out. The article list itself shows a thumbnail per story — pulled from the feed's own media
   metadata (`media:thumbnail`, an image `enclosure`) where it offers one, or backfilled from
-  the article's own lead photo the first time it's opened.
+  the article's own lead photo the first time it's opened. Each feed can be filtered by words
+  in its titles ("only show titles with", "hide titles with"; case and accents don't matter),
+  so a channel can show just the one series you follow.
 - **Anki flashcards** — long-press a sentence, tap the word you didn't know, type what it
   means, and the card goes straight into AnkiDroid. The front is the sentence with the word
   in bold plus the sentence spoken by the book's own voice; the back is your definition.
