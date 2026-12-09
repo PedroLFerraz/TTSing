@@ -9,6 +9,7 @@ import com.pedrolopes.ttsing.data.news.FeedCatalog
 import com.pedrolopes.ttsing.data.news.NewsRepository
 import com.pedrolopes.ttsing.data.news.RefreshResult
 import com.pedrolopes.ttsing.data.news.Topic
+import com.pedrolopes.ttsing.data.news.YouTube
 import com.pedrolopes.ttsing.data.news.db.ArticleEntity
 import com.pedrolopes.ttsing.data.news.db.FeedEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -102,8 +103,8 @@ class FeedsViewModel(private val news: NewsRepository) : ViewModel() {
         viewModelScope.launch { news.setGroup(url, group) }
     }
 
-    fun setFilter(url: String, onlyTitles: String, hideTitles: String) {
-        viewModelScope.launch { news.setFilter(url, onlyTitles, hideTitles) }
+    fun setFilter(url: String, onlyTitles: String, hideTitles: String, hiddenKinds: Set<YouTube.Kind>) {
+        viewModelScope.launch { news.setFilter(url, onlyTitles, hideTitles, hiddenKinds) }
     }
 
     fun createGroup(name: String, feedUrls: Set<String>) {

@@ -63,4 +63,36 @@ class FeedFilterTest {
         assertTrue(filter.hides("Análises Renais (corte)"))
         assertTrue(filter.hides("Outra coisa"))
     }
+
+    @Test
+    fun `hidden kinds are hidden whatever the title`() {
+        val noShorts = FeedFilter(hiddenKinds = setOf(YouTube.Kind.SHORT))
+        assertTrue(noShorts.hides("Análises Renais", YouTube.Kind.SHORT))
+        assertFalse(noShorts.hides("Análises Renais", YouTube.Kind.VIDEO))
+        assertFalse(noShorts.hides("Análises Renais", YouTube.Kind.LIVE))
+    }
+
+    @Test
+    fun `an upload of no known kind goes with the videos`() {
+        assertTrue(FeedFilter(hiddenKinds = setOf(YouTube.Kind.VIDEO)).hides("Old upload", null))
+        assertFalse(FeedFilter(hiddenKinds = setOf(YouTube.Kind.LIVE)).hides("Old upload", null))
+    }
+
+    @Test
+    fun `kinds and titles filter together`() {
+        val filter = FeedFilter(onlyTitles = listOf("Análises Renais"), hiddenKinds = setOf(YouTube.Kind.SHORT))
+        assertFalse(filter.hides("ANÁLISES RENAIS | 09/11/2026", YouTube.Kind.LIVE))
+        assertTrue(filter.hides("ANÁLISES RENAIS (corte)", YouTube.Kind.SHORT))
+        assertTrue(filter.hides("Outra live", YouTube.Kind.LIVE))
+    }
+
+    @Test
+    fun `kinds are stored by name, in order, and unknown names are skipped`() {
+        assertEquals("SHORT,LIVE", FeedFilter.stored(setOf(YouTube.Kind.LIVE, YouTube.Kind.SHORT)))
+        assertNull(FeedFilter.stored(emptySet<YouTube.Kind>()))
+        assertEquals(setOf(YouTube.Kind.SHORT, YouTube.Kind.LIVE), FeedFilter.kinds("SHORT, LIVE,PODCAST"))
+        assertEquals(emptySet<YouTube.Kind>(), FeedFilter.kinds(null))
+        val feed = FeedEntity("u", "Feed", null, null, hiddenKinds = "SHORT")
+        assertTrue(FeedFilter.of(feed).hides("Anything", YouTube.Kind.SHORT))
+    }
 }

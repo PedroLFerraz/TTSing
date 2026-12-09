@@ -152,7 +152,9 @@ app running, not mockups.
   metadata (`media:thumbnail`, an image `enclosure`) where it offers one, or backfilled from
   the article's own lead photo the first time it's opened. Each feed can be filtered by words
   in its titles ("only show titles with", "hide titles with"; case and accents don't matter),
-  so a channel can show just the one series you follow.
+  so a channel can show just the one series you follow. A YouTube channel is read through the
+  separate lists YouTube keeps of its videos, Shorts and live streams, so each can be shown or
+  hidden, and Shorts don't push videos out of the 15 uploads a feed carries.
 - **Anki flashcards** — long-press a sentence, tap the word you didn't know, type what it
   means, and the card goes straight into AnkiDroid. The front is the sentence with the word
   in bold plus the sentence spoken by the book's own voice; the back is your definition.

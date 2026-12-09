@@ -8,6 +8,9 @@ import com.pedrolopes.ttsing.data.news.db.NewsDao
 import com.pedrolopes.ttsing.data.news.db.StoredStory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -47,6 +50,9 @@ data class RefreshResult(
     }
 }
 
+/** A YouTube channel's uploads, from its kind feeds; [error] says why there are none, when none could be read. */
+data class ChannelUploads(val items: List<FeedItem>, val error: String?)
+
 /**
  * [scope] is used only for the background prefetch in [refresh]/[addFeed]: firing full-text
  * and thumbnail fetches that outlive whichever screen triggered them, so the article list
@@ -58,6 +64,8 @@ class NewsRepository(
     private val scope: CoroutineScope,
     /** Where thumbnails are cached, so those of pruned stories can be dropped. */
     private val images: ArticleImageStore? = null,
+    /** Feeds and pages come from here; tests stand in for the network. */
+    private val fetch: suspend (String) -> HttpFetcher.Result = HttpFetcher::get,
 ) {
 
     /** The list the current story was opened from, for playing on into the next one. */
@@ -145,7 +153,7 @@ class NewsRepository(
         val url = normalizeUrl(rawUrl) ?: return AddResult.Failed("That doesn't look like a web address")
         subscribedAs(url)?.let { return AddResult.AlreadySubscribed(it) }
 
-        val response = HttpFetcher.get(url)
+        val response = fetch(url)
         if (response is HttpFetcher.Result.Failure) return AddResult.Failed("Couldn't load the feed: ${response.message}")
         val page = response as HttpFetcher.Result.Success
 
@@ -172,7 +180,10 @@ class NewsRepository(
         )
         // Never overwrites: a second add of the same feed (a double tap) keeps the first one's addedAt.
         if (dao.insertFeedIfAbsent(feed) == -1L) return AddResult.AlreadySubscribed(dao.feed(feedUrl) ?: feed)
-        val fresh = storeItems(feedUrl, parsed.items)
+        // A channel's own feed gave its name; its uploads come from its kind feeds, as on refresh.
+        val items = YouTube.channelId(feedUrl)?.let { channelUploads(it).takeIf { uploads -> uploads.error == null }?.items }
+            ?: parsed.items
+        val fresh = storeItems(feedUrl, items)
         prefetchBodies(feedUrl)
         return AddResult.Added(feed, fresh)
     }
@@ -187,7 +198,7 @@ class NewsRepository(
                 FeedDiscovery.conventionalFeeds(page.finalUrl)
             ).distinct()
         for (candidate in candidates) {
-            val response = HttpFetcher.get(candidate) as? HttpFetcher.Result.Success ?: continue
+            val response = fetch(candidate) as? HttpFetcher.Result.Success ?: continue
             RssParser.parse(response.body)?.let { return candidate to it }
         }
         return null
@@ -199,8 +210,8 @@ class NewsRepository(
      * Sets [url]'s title filter from what the user typed (comma-separated phrases, blank for
      * none; see [FeedFilter]). Its stored stories are hidden or shown to match straight away.
      */
-    suspend fun setFilter(url: String, onlyTitles: String, hideTitles: String) =
-        dao.setFilter(url, FeedFilter.stored(onlyTitles), FeedFilter.stored(hideTitles))
+    suspend fun setFilter(url: String, onlyTitles: String, hideTitles: String, hiddenKinds: Set<YouTube.Kind> = emptySet()) =
+        dao.setFilter(url, FeedFilter.stored(onlyTitles), FeedFilter.stored(hideTitles), FeedFilter.stored(hiddenKinds))
 
     /** Re-reads every subscribed feed: how many stories are new, and how many feeds couldn't be read. */
     suspend fun refreshAll(): RefreshResult {
@@ -217,7 +228,15 @@ class NewsRepository(
 
     suspend fun refresh(feedUrl: String): RefreshResult {
         if (dao.feed(feedUrl) == null) return RefreshResult()
-        val result = when (val response = HttpFetcher.get(feedUrl)) {
+        val result = YouTube.channelId(feedUrl)?.let { refreshChannel(feedUrl, it) } ?: refreshFeed(feedUrl)
+        // Fire regardless of the feed fetch: this also backfills stories stored earlier that
+        // still have no thumbnail, which don't depend on the latest feed content.
+        prefetchBodies(feedUrl)
+        return result
+    }
+
+    private suspend fun refreshFeed(feedUrl: String): RefreshResult =
+        when (val response = fetch(feedUrl)) {
             is HttpFetcher.Result.Success -> {
                 val parsed = RssParser.parse(response.body)
                 if (parsed == null) {
@@ -241,11 +260,27 @@ class NewsRepository(
             }
             is HttpFetcher.Result.Failure -> RefreshResult(failedFeeds = 1, firstError = response.message)
         }
-        // Fire regardless of the feed fetch: this also backfills stories stored earlier that
-        // still have no thumbnail, which don't depend on the latest feed content.
-        prefetchBodies(feedUrl)
-        return result
+
+    /**
+     * A YouTube channel is read through its kind feeds rather than its own (see
+     * [YouTube.Kind]), so every upload is known for a video, a Short or a live, and Shorts
+     * can't crowd the videos out of the 15 a feed carries. The kind feeds are titled "Videos"
+     * and so on, so the feed keeps the name it has.
+     */
+    private suspend fun refreshChannel(feedUrl: String, channelId: String): RefreshResult {
+        val uploads = channelUploads(channelId)
+        uploads.error?.let { return RefreshResult(failedFeeds = 1, firstError = it) }
+        dao.setRefreshedAt(feedUrl, System.currentTimeMillis())
+        return RefreshResult(newStories = storeItems(feedUrl, uploads.items))
     }
+
+    /** All three kind feeds of [channelId], fetched at once: one round-trip's wait, not three. */
+    private suspend fun channelUploads(channelId: String): ChannelUploads = coroutineScope {
+        YouTube.Kind.entries
+            .map { kind -> async { kind to fetch(YouTube.kindFeedUrl(channelId, kind)) } }
+            .awaitAll()
+            .toMap()
+    }.let(::mergeKindFeeds)
 
     /**
      * Inserts stories not seen before, returning how many; existing ones keep their text and
@@ -254,7 +289,12 @@ class NewsRepository(
     private suspend fun storeItems(feedUrl: String, items: List<FeedItem>): Int {
         val existing = dao.storedStories(feedUrl).associateBy { it.id }
         val known = existing.keys
-        for ((id, title) in renamedTitles(existing, items.map { it to articleId(feedUrl, it.guid) })) {
+        val tagged = items.map { it to articleId(feedUrl, it.guid) }
+        // Kinds first, so that a rename is judged with the story's kind as now known.
+        for ((id, kind) in learntKinds(existing, tagged)) {
+            dao.setKind(id, kind)
+        }
+        for ((id, title) in renamedTitles(existing, tagged)) {
             val story = existing.getValue(id)
             dao.setFeedTitle(id, from = story.title, title = title, isVideo = YouTube.videoId(story.link) != null)
         }
@@ -298,6 +338,7 @@ class NewsRepository(
                     // prefetch from scraping YouTube for nothing.
                     fetchedAt = if (trusted || isVideo) System.currentTimeMillis() else 0,
                     textLength = if (readable) extracted!!.textLength else 0,
+                    kind = item.kind ?: YouTube.kindOfLink(item.link),
                 )
             },
         )
@@ -345,7 +386,7 @@ class NewsRepository(
      * its feed.
      */
     private suspend fun fetchPage(article: ArticleEntity): ArticleEntity {
-        val updated = when (val response = HttpFetcher.get(article.link)) {
+        val updated = when (val response = fetch(article.link)) {
             is HttpFetcher.Result.Failure -> article.copy(
                 fetchedAt = if (response.isPermanent) System.currentTimeMillis() else article.fetchedAt,
                 fullTextIssue = fullTextIssue(article.textLength, downloadFailed = true),
@@ -598,6 +639,47 @@ class NewsRepository(
                     (story.fetchedAt == 0L && story.lastOpenedAt == 0L)
                 (id to item.title).takeIf { feedOwnsTitle && item.title.isNotBlank() && item.title != story.title }
             }.toMap()
+
+        /**
+         * Kinds that stored stories turn out to have: an upload stored before kinds were known
+         * learns its kind when it shows up in one of its channel's kind feeds.
+         */
+        fun learntKinds(stored: Map<String, StoredStory>, items: List<Pair<FeedItem, String>>): Map<String, YouTube.Kind> =
+            items.mapNotNull { (item, id) ->
+                val story = stored[id] ?: return@mapNotNull null
+                val kind = item.kind ?: return@mapNotNull null
+                (id to kind).takeIf { story.kind != kind }
+            }.toMap()
+
+        /**
+         * What a channel's kind feeds came to: their items, each tagged with its kind, or why
+         * none could be read. A kind feed that isn't there (a 404) has nothing in it; YouTube
+         * may not keep a Shorts or lives list for a channel that never posted one.
+         */
+        fun mergeKindFeeds(responses: Map<YouTube.Kind, HttpFetcher.Result>): ChannelUploads {
+            var read = 0
+            var error: String? = null
+            val items = YouTube.Kind.entries.flatMap { kind ->
+                when (val response = responses[kind]) {
+                    is HttpFetcher.Result.Success -> {
+                        val parsed = RssParser.parse(response.body)
+                        if (parsed == null) {
+                            error = error ?: "Not a readable feed"
+                            emptyList()
+                        } else {
+                            read++
+                            parsed.items.map { it.copy(kind = kind) }
+                        }
+                    }
+                    is HttpFetcher.Result.Failure -> {
+                        if (response.status != 404) error = error ?: response.message
+                        emptyList()
+                    }
+                    null -> emptyList()
+                }
+            }.distinctBy { it.guid }
+            return if (read == 0) ChannelUploads(emptyList(), error ?: "Channel not found") else ChannelUploads(items, null)
+        }
 
         fun isArticle(id: String): Boolean = id.startsWith(ARTICLE_PREFIX)
 

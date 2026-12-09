@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.pedrolopes.ttsing.data.news.YouTube
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -40,7 +41,7 @@ class NewsMigrationTest {
         context.deleteDatabase(name)
     }
 
-    /** Writes version 5's schema, as Room created it, with a feed and two stories in it. */
+    /** Writes version 5's schema, as Room created it, with a feed and four stories in it. */
     private fun createVersion5() {
         val file = context.getDatabasePath(name).apply { parentFile?.mkdirs() }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { v5 ->
@@ -55,7 +56,9 @@ class NewsMigrationTest {
             v5.execSQL(
                 """INSERT INTO articles VALUES
                    ('a', '$FEED', 'Análises Renais #1', 'https://www.youtube.com/watch?v=aaaaaaaaaaa', 'desc', NULL, NULL, 200, 300, 0, 0, 0, 400, 1, 0, NULL),
-                   ('b', '$FEED', 'Live de sexta', 'https://www.youtube.com/watch?v=bbbbbbbbbbb', NULL, NULL, NULL, 100, 300, 0, 3, 2, 0, 0, 12, NULL)""",
+                   ('b', '$FEED', 'Live de sexta', 'https://www.youtube.com/watch?v=bbbbbbbbbbb', NULL, NULL, NULL, 100, 300, 0, 3, 2, 0, 0, 12, NULL),
+                   ('c', '$FEED', 'Um corte', 'https://www.youtube.com/shorts/ccccccccccc', NULL, NULL, NULL, 50, 300, 0, 0, 0, 0, 0, 0, NULL),
+                   ('d', '$FEED', 'A link to a Short', 'https://example.com/?next=https://www.youtube.com/shorts/ddddddddddd', NULL, NULL, NULL, 10, 300, 0, 0, 0, 0, 0, 0, NULL)""",
             )
             v5.version = 5
         }
@@ -79,7 +82,9 @@ class NewsMigrationTest {
         assertNull(feed.onlyTitles)
         assertNull(feed.hideTitles)
 
-        assertEquals(listOf("a", "b"), dao.observeArticles(FEED).first().map { it.id })
+        assertNull(feed.hiddenKinds)
+
+        assertEquals(listOf("a", "b", "c", "d"), dao.observeArticles(FEED).first().map { it.id })
         val read = dao.article("a")!!
         assertTrue(read.isRead)
         assertEquals(400L, read.lastOpenedAt)
@@ -89,14 +94,28 @@ class NewsMigrationTest {
         assertEquals(2, inProgress.sentenceIndex)
         assertEquals(12, inProgress.blockCount)
         assertFalse(inProgress.hidden)
-        assertEquals(6, db!!.openHelper.readableDatabase.version)
+        assertEquals(7, db!!.openHelper.readableDatabase.version)
+    }
+
+    @Test
+    fun `stored Shorts are known for Shorts, other uploads wait for a refresh to say`() = runBlocking {
+        createVersion5()
+        val dao = openWithMigrations().newsDao()
+        assertEquals(YouTube.Kind.SHORT, dao.article("c")!!.kind)
+        // Only a Short's own link counts, not one that merely mentions it.
+        assertNull(dao.article("d")!!.kind)
+        assertNull(dao.article("a")!!.kind)
+        assertNull(dao.article("b")!!.kind)
+
+        dao.setFilter(FEED, onlyTitles = null, hideTitles = null, hiddenKinds = "SHORT")
+        assertEquals(listOf("a", "b", "d"), dao.observeArticles(FEED).first().map { it.id })
     }
 
     @Test
     fun `a migrated feed takes a filter`() = runBlocking {
         createVersion5()
         val dao = openWithMigrations().newsDao()
-        dao.setFilter(FEED, onlyTitles = "Análises Renais", hideTitles = null)
+        dao.setFilter(FEED, onlyTitles = "Análises Renais", hideTitles = null, hiddenKinds = null)
         assertEquals(listOf("a"), dao.observeArticles(FEED).first().map { it.id })
     }
 

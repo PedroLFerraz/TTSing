@@ -34,6 +34,11 @@ data class FeedItem(
      * "Gear / Deals". Used to leave out the shopping and sponsored posts some feeds mix in.
      */
     val categories: List<String> = emptyList(),
+    /**
+     * For a YouTube channel's uploads, which [YouTube.Kind] feed it came from. The parser
+     * never sets it: a feed doesn't say.
+     */
+    val kind: YouTube.Kind? = null,
 )
 
 data class ParsedFeed(
